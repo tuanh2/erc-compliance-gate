@@ -1,0 +1,13 @@
+{
+  "network": "studionet",
+  "chainId": "61999",
+  "contractName": "ERCComplianceGate",
+  "contractPath": "contracts/ERCComplianceGate.py",
+  "contractAddress": "0xaB421e94C4fB4a08C8287B1ff32431a4992386E7",
+  "deployerAddress": "0x6A6916cFe543A8eCA9fC62981C407d4eB997D775",
+  "deploymentTransactionHash": "0x0ab62a4540d1286731db2ef467197a1213f8fe36d2629d00a9e557e2676bc517",
+  "runnerVersion": "v0.2.16",
+  "runnerHash": "1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6",
+  "status": "DEPLOYED_AND_VERIFIED",
+  "lastVerifiedAt": "2026-12-10T20:58:51+07:00"
+}
