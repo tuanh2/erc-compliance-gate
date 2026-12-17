@@ -78,6 +78,7 @@ def test_positive_result_safety_gate_blocks_unverified_consensus(gate, monkeypat
             "verdict": "COMPLIANT",
             "erc_digest_verified": True,
             "target_digest_verified": False,
+            "full_coverage_verified": True,
             "reason": "Bypass attempt",
         }),
     )
@@ -85,6 +86,75 @@ def test_positive_result_safety_gate_blocks_unverified_consensus(gate, monkeypat
     verdict = gate.verify_erc_compliance(MockU256(721), ERC_URL, ERC_DIGEST, TARGET_URL, TARGET_DIGEST)
     assert verdict == "PROVENANCE_MISMATCH"
     assert gate.is_erc_compliant(MockU256(721), TARGET_COMMIT, TARGET_DIGEST) is False
+
+
+def test_positive_result_safety_gate_blocks_partial_coverage_consensus(gate, monkeypatch):
+    # Simulate a consensus payload claiming COMPLIANT with full_coverage_verified=False
+    monkeypatch.setattr(
+        gl_mock.eq_principle,
+        "prompt_comparative",
+        lambda fn, p: json.dumps({
+            "verdict": "COMPLIANT",
+            "erc_digest_verified": True,
+            "target_digest_verified": True,
+            "full_coverage_verified": False,
+            "reason": "Partial coverage bypass attempt",
+        }),
+    )
+
+    verdict = gate.verify_erc_compliance(MockU256(721), ERC_URL, ERC_DIGEST, TARGET_URL, TARGET_DIGEST)
+    assert verdict == "ANALYSIS_LIMIT_EXCEEDED"
+    assert gate.is_erc_compliant(MockU256(721), TARGET_COMMIT, TARGET_DIGEST) is False
+
+
+def test_violation_after_char_6000_is_not_truncated(gate):
+    # Target has 6500 chars of compliant-looking header/padding followed by compliance-breaking clause
+    padding = ("// Standard ERC-721 helper comment.\n" * 200)[:6500]
+    breaking_clause = "\n// VIOLATION: transferFrom never updates ownerOf or emits Transfer event.\n"
+    long_target = (padding + breaking_clause).encode("utf-8")
+    long_digest = hashlib.sha256(long_target).hexdigest()
+    gl_mock.nondet.web.routes[TARGET_URL] = MockWebResponse(200, long_target)
+
+    captured_prompts = []
+
+    def inspect_prompt(prompt: str) -> str:
+        captured_prompts.append(prompt)
+        if "VIOLATION: transferFrom never updates ownerOf" in prompt:
+            return json.dumps({
+                "verdict": "NON_COMPLIANT",
+                "reason": "Target breaks Transfer and ownerOf invariant after char 6000.",
+            })
+        return json.dumps({"verdict": "COMPLIANT", "reason": "Truncated view missed violation."})
+
+    gl_mock.nondet.mock_response = inspect_prompt
+
+    verdict = gate.verify_erc_compliance(MockU256(721), ERC_URL, ERC_DIGEST, TARGET_URL, long_digest)
+    assert len(captured_prompts) == 1
+    assert "VIOLATION: transferFrom never updates ownerOf" in captured_prompts[0]
+    assert verdict == "NON_COMPLIANT"
+    assert gate.is_erc_compliant(MockU256(721), TARGET_COMMIT, long_digest) is False
+
+    rec = gate.get_attestation(MockU256(721), TARGET_COMMIT, long_digest)
+    assert rec["full_coverage_verified"] is True
+
+
+def test_exceeding_max_prompt_chars_fails_closed(gate):
+    # Exceeds max_prompt_chars (50,000) while staying under max_fetch_bytes (200,000)
+    oversized_text = b"A" * 50001
+    oversized_digest = hashlib.sha256(oversized_text).hexdigest()
+    gl_mock.nondet.web.routes[TARGET_URL] = MockWebResponse(200, oversized_text)
+
+    # Even if LLM mock would return COMPLIANT, it must not be called or trusted
+    gl_mock.nondet.mock_response = json.dumps({"verdict": "COMPLIANT", "reason": "Should not run"})
+
+    verdict = gate.verify_erc_compliance(MockU256(721), ERC_URL, ERC_DIGEST, TARGET_URL, oversized_digest)
+    assert verdict == "ANALYSIS_LIMIT_EXCEEDED"
+    assert gate.is_erc_compliant(MockU256(721), TARGET_COMMIT, oversized_digest) is False
+
+    rec = gate.get_attestation(MockU256(721), TARGET_COMMIT, oversized_digest)
+    assert rec["erc_digest_verified"] is True
+    assert rec["target_digest_verified"] is True
+    assert rec["full_coverage_verified"] is False
 
 
 def test_revocation_authorization_and_lifecycle(gate):
